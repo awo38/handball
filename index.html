@@ -209,7 +209,10 @@ body.ov .tabbar{display:none}
 .card-y{background:#ffd60a}.card-r{background:var(--red)}
 .jersey{width:72px;height:72px;margin:0 auto;border-radius:22px;color:#fff;font-size:30px;font-weight:800;display:grid;place-items:center;letter-spacing:-.03em}
 .box-n{display:flex;gap:0;font-size:14px;color:var(--sec)}
-.box-n>*{width:34px;text-align:center}.box-n b{color:var(--label);font-size:15px}
+.box-n>*{width:34px;text-align:center}
+.lu-key{min-height:30px!important;padding-top:4px!important;padding-bottom:6px!important}.lu-key .box-n{font-size:11px}
+.lu-top{display:flex;gap:8px;margin:0 0 12px;flex-wrap:wrap}.lu-top span{background:var(--card);border-radius:10px;padding:6px 10px;font-size:13px;color:var(--sec)}.lu-top b{color:var(--label);font-size:15px;margin-right:2px}
+.lu-hint{margin-top:10px;font-size:13px;font-weight:600;color:var(--accent)}.box-n b{color:var(--label);font-size:15px}
 .tb.sq td.tn div{gap:4px}
 </style>
 </head>
@@ -495,7 +498,7 @@ function heroCard(g, kind){
   const rl = r ? `<span class="pill ${r}" style="min-width:0;font-size:12px;padding:3px 8px;position:absolute;top:14px;right:14px">${r === 'W' ? 'Sieg' : r === 'L' ? 'Niederlage' : 'Unentschieden'}</span>` : '';
   return `<div class="card hero tap fade" data-game="${g.id}">${rl}${tagHTML}
     <div class="vs"><div class="side">${crest(g.h, g.hn, 'lg')}<div class="name">${esc(g.hn)}</div></div><div class="mid">${mid}</div><div class="side">${crest(g.g, g.gn, 'lg')}<div class="name">${esc(g.gn)}</div></div></div>
-    <div class="where">${esc(g.venue)}${g.town ? ', ' + esc(g.town) : ''}</div></div>`;
+    <div class="where">${esc(g.venue)}${g.town ? ', ' + esc(g.town) : ''}</div>${kind === 'live' && S ? `<div class="lu-hint">Aufstellung &amp; Torschützen ›</div>` : ''}</div>`;
 }
 
 function viewGames(){
@@ -688,9 +691,12 @@ async function loadStats(c){
   const k = key(c);
   statsLoaded = Date.now();
   try{
-    const r = await fetch('data/stats.json', {cache:'no-store'});
-    if(!r.ok) throw new Error(r.status);
-    const j = await r.json();
+    const urls = ['data/stats.json'];
+    const gh = /^([\w-]+)\.github\.io$/.exec(location.host);
+    if(gh) urls.unshift(`https://raw.githubusercontent.com/${gh[1]}/${location.pathname.split('/')[1] || gh[1] + '.github.io'}/main/data/stats.json?t=${Math.floor(Date.now() / 60e3)}`);
+    const got = (await Promise.all(urls.map(u => fetch(u, {cache:'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null)))).filter(Boolean);
+    if(!got.length) throw new Error('keine Statistik');
+    const j = got.sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
     const L = j.leagues && j.leagues[k];
     if(L && L.reports && Object.keys(L.reports).length){ SRAW = {format:'reports', key:k, updated:j.updated, reports:L.reports}; statsSrc = 'live'; return; }
   }catch(e){}
@@ -836,6 +842,52 @@ function boxHTML(g){
   };
   return `<h2 class="sec" style="font-size:19px">Spielbericht</h2>${b.ev ? timelineHTML(g, b.ev) : ''}${side(b.h, g.h, g.hn)}${side(b.g, g.g, g.gn)}${b.spec ? `<div class="foot">Zuschauer: ${b.spec}</div>` : ''}`;
 }
+/* Aufstellung & Torschützen: echt aus dem Spielbericht, sonst voraussichtlich aus den letzten Spielen */
+function recentSquad(tid, before){
+  const gs = D.games.filter(x => (x.h === tid || x.g === tid) && x.id && S.box[x.id] && x.date < before).sort((a, b) => b.date - a.date).slice(0, 3);
+  const m = new Map();
+  gs.forEach(x => (x.h === tid ? S.box[x.id].h : S.box[x.id].g).forEach(p => {
+    const k = tid + '|' + cleanName(p[1]);
+    if(!m.has(k)) m.set(k, {key:k, nr:p[0], name:cleanName(p[1]), n:0});
+    m.get(k).n++;
+  }));
+  return {n:gs.length, list:[...m.values()].map(o => ({...o, pl:S.players.find(x => x.key === o.key)})).sort((a, b) => a.nr - b.nr)};
+}
+function lineupHTML(g){
+  if(!S || g.forfeit) return '';
+  const b = S.box[g.id];
+  const lv = liveish(g);
+  if(!b && g.played && Date.now() - g.date > 3 * 864e5) return '';
+  if(!b && !lv && !g.played && g.date - Date.now() > 8 * 864e5) return '';
+  const side = seg.lu === 'g' ? 'g' : 'h';
+  const tid = g[side], name = side === 'h' ? g.hn : g.gn;
+  const tabs = `<div class="seg" data-seg="lu"><button data-v="h" class="${side === 'h' ? 'on' : ''}">${esc(shortName(g.h))}</button><button data-v="g" class="${side === 'g' ? 'on' : ''}">${esc(shortName(g.g))}</button></div>`;
+  const head = (right) => `<div class="row" style="min-height:44px">${crest(tid, name, 'sm')}<div class="grow t" style="font-weight:600">${esc(name)}</div><span class="mute num" style="font-size:13px">${right}</span></div>`;
+  if(b){
+    const pl = b[side];
+    const ps = [...pl].sort((a, c) => c[2] - a[2] || a[0] - c[0]);
+    const sc = ps.filter(p => p[2] > 0);
+    const tot = pl.reduce((a, p) => a + p[2], 0);
+    const top = sc.slice(0, 3).map(p => `<span><b>${p[2]}</b> ${esc(cleanName(p[1]).split(' ').slice(-1)[0])}</span>`).join('');
+    return `<h2 class="sec" style="font-size:19px">Aufstellung &amp; Torschützen</h2>${tabs}
+      ${sc.length ? `<div class="lu-top">${top}</div>` : ''}
+      <div class="card list">${head(`${tot} Tore · ${pl.length} Spieler`)}${
+        ps.map(p => `<div class="row ${S.players.find(x => x.key === tid + '|' + cleanName(p[1])) ? 'tap' : ''}" data-player="${esc(tid + '|' + cleanName(p[1]))}" style="min-height:40px;padding-top:7px;padding-bottom:7px"><span class="rank num">${p[0]}</span><div class="grow t" style="${p[2] ? '' : 'color:var(--sec)'}">${esc(cleanName(p[1]))}${p[7] ? ' <i class="card-r"></i>' : ''}${p[5] ? ' <i class="card-y"></i>' : ''}</div><span class="num box-n"><b>${p[2] || '·'}</b><span>${p[3] ? p[4] + '/' + p[3] : '·'}</span><span>${p[6] ? p[6] + '×' : '·'}</span></span></div>`).join('')
+      }<div class="row lu-key"><span class="grow"></span><span class="num box-n"><span>Tore</span><span>7m</span><span>2'</span></span></div></div>
+      <div class="foot" style="padding:8px 4px 0">Aus dem offiziellen Spielbericht.</div>`;
+  }
+  const r = recentSquad(tid, g.date);
+  const note = lv ? 'handball4all gibt Aufstellung und Torschützen erst mit dem Spielbericht nach dem Abpfiff heraus. Bis dahin siehst du die Spieler aus den letzten Spielen. Danach erscheinen hier automatisch die echten Torschützen, meist kurz nach Spielende.'
+    : g.played ? 'Der Spielbericht ist noch nicht da. Sobald handball4all ihn freigibt, erscheinen hier automatisch die echten Torschützen. Bis dahin: die Spieler aus den letzten Spielen.'
+    : 'Die Spieler aus den letzten Spielen. Die echte Aufstellung kommt mit dem Spielbericht nach dem Spiel.';
+  const body = r.list.length ? r.list.map(o => `<div class="row ${o.pl ? 'tap' : ''}" data-player="${esc(o.key)}" style="min-height:40px;padding-top:7px;padding-bottom:7px"><span class="rank num">${o.nr}</span><div class="grow"><div class="t">${esc(o.name)}</div>${o.n < r.n ? `<div class="s">${o.n} von ${r.n} Spielen dabei</div>` : ''}</div><span class="num box-n"><b>${o.pl ? o.pl.goals : '·'}</b><span>${o.pl && o.pl.gp ? dec(o.pl.goals / o.pl.gp) : '·'}</span></span></div>`).join('')
+    + `<div class="row lu-key"><span class="grow"></span><span class="num box-n"><span>Saison</span><span>Ø</span></span></div>`
+    : `<div class="row"><div class="grow s">Noch keine Spielberichte von ${esc(name)}.</div></div>`;
+  return `<h2 class="sec" style="font-size:19px">${g.played ? 'Aufstellung &amp; Torschützen' : 'Voraussichtliche Aufstellung'}</h2>${tabs}
+    ${!g.played || lv ? '' : `<div class="banner" style="margin-bottom:12px"><span>⏳</span><div><b>Warte auf den Spielbericht</b></div></div>`}
+    <div class="card list">${head(r.n ? `aus den letzten ${r.n} Spielen` : '')}${body}</div>
+    <div class="foot" style="padding:8px 4px 0">${note}</div>`;
+}
 function timelineHTML(g, ev){
   const W = 340, H = 150, L = 22, R = 10, T = 12, B = 22;
   let h = 0, a = 0; const pts = [[0, 0]]; let run = {side:null, n:0}, best = {side:null, n:0}; let maxLead = {h:0, g:0};
@@ -889,12 +941,14 @@ function playerSheet(k){
 }
 
 /* ---------- sheets ---------- */
-function openSheet(html){ $('#sheet').innerHTML = '<div class="grab"></div>' + html; $('#sheet').scrollTop = 0; $('#sheet').classList.add('on'); $('#scrim').classList.add('on'); }
-function closeSheet(){ $('#sheet').classList.remove('on'); $('#scrim').classList.remove('on'); }
+let openGame = null;
+function openSheet(html, keep){ const el = $('#sheet'), y = el.scrollTop; openGame = null; el.innerHTML = '<div class="grab"></div>' + html; el.scrollTop = keep ? y : 0; el.classList.add('on'); $('#scrim').classList.add('on'); }
+function closeSheet(){ openGame = null; $('#sheet').classList.remove('on'); $('#scrim').classList.remove('on'); }
 function toast(t){ const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2200); }
 
-function gameSheet(id){
+function gameSheet(id, keep){
   const g = D.games.find(x => x.id === id); if(!g) return;
+  if(!keep) seg.lu = g.g === D.me ? 'g' : 'h';
   const lv = liveish(g);
   const q = encodeURIComponent([g.venue, g.street, g.town].filter(Boolean).join(', '));
   let mid;
@@ -907,6 +961,7 @@ function gameSheet(id){
     <div class="card hero">${lv ? '<span class="tag live">Live</span>' : `<div class="meta">${fmtDay(g.date)} · ${fmtTime(g)}</div>`}
       <div class="vs"><div class="side">${crest(g.h, g.hn, 'lg')}<div class="name">${esc(g.hn)}</div></div><div class="mid">${mid}</div><div class="side">${crest(g.g, g.gn, 'lg')}<div class="name">${esc(g.gn)}</div></div></div></div>
     ${lv ? `<div class="foot" style="padding:8px 4px 0">Der Spielstand aktualisiert sich alle 20 Sekunden, sobald die Halle den Live-Spielstand an handball4all meldet.</div>` : ''}
+    ${lineupHTML(g)}
     <h2 class="sec" style="font-size:19px">Details</h2>
     <div class="card list">
       <div class="row"><div class="grow"><div class="s" style="margin:0">Datum</div><div class="t">${fmtDay(g.date)} ${g.date.getFullYear()}${g.hasTime ? ', ' + fmtTime(g) + ' Uhr' : ''}</div></div></div>
@@ -915,8 +970,9 @@ function gameSheet(id){
       ${g.com && !g.forfeit ? `<div class="row"><div class="grow"><div class="s" style="margin:0">Hinweis</div><div class="t">${esc(g.com)}</div></div></div>` : ''}
       ${g.sgid ? `<a class="row tap" href="${esc(D.head.rep || 'https://spo.handball4all.de/misc/sboPublicReports.php?sGID=')}${esc(g.sgid)}" target="_blank" rel="noopener" style="color:inherit"><div class="grow"><div class="t">Spielbericht (PDF)</div><div class="s">Torschützen, Strafen, Zeitstrafen</div></div>${chev}</a>` : ''}
     </div>
-    ${g.played ? boxHTML(g) : ''}
-    ${h2h.length ? `<h2 class="sec" style="font-size:19px">Direkter Vergleich</h2><div class="card list">${h2h.map(x => gameRow(x, null, {both:true})).join('')}</div>` : ''}`);
+    ${g.played && S && S.box[g.id] && S.box[g.id].ev ? `<h2 class="sec" style="font-size:19px">Spielverlauf</h2>${timelineHTML(g, S.box[g.id].ev)}${S.box[g.id].spec ? `<div class="foot">Zuschauer: ${S.box[g.id].spec}</div>` : ''}` : ''}
+    ${h2h.length ? `<h2 class="sec" style="font-size:19px">Direkter Vergleich</h2><div class="card list">${h2h.map(x => gameRow(x, null, {both:true})).join('')}</div>` : ''}`, keep);
+  openGame = g.id;
 }
 function teamSheet(id){
   const t = D.teams.find(x => x.id === id); if(!t) return;
@@ -1135,10 +1191,11 @@ async function load(full = true){
     const nm = D.full[c.tId]; const lg = `${D.head.name}${D.head.h1 ? ' · ' + D.head.h1 : ''}`;
     if(nm && (c.name !== nm || c.league !== lg)){ c.name = nm; c.league = lg; store.set('hb.teams', cfg); }
   } else D = null;
-  if(D && (full || !SRAW || SRAW.key !== k || Date.now() - statsLoaded > 10 * 60e3)){ await loadStats(c); }
+  const waitRep = D && D.games.some(g => (liveish(g) || (g.played && Date.now() - g.date < 6 * 3600e3)) && !(S && S.box[g.id]));
+  if(D && (full || !SRAW || SRAW.key !== k || Date.now() - statsLoaded > (waitRep ? 2 : 10) * 60e3)){ await loadStats(c); }
   S = D ? buildStats() : null;
   if(!D){ $('#main').innerHTML = `<div class="large"><div><h1>Keine Daten</h1><p>handball4all ist gerade nicht erreichbar.</p></div></div><button class="btn" data-refresh>Erneut versuchen</button>`; renderTabs(); }
-  else render();
+  else { render(); if(openGame && $('#sheet').classList.contains('on')) gameSheet(openGame, true); }
   schedule();
 }
 function schedule(){
@@ -1146,7 +1203,8 @@ function schedule(){
   if(mode !== 'team' || source === 'snapshot' || !D) return;
   const hot = D.games.some(liveish) || D.head.live;
   const soon = D.games.some(g => !g.played && g.hasTime && g.date - Date.now() > 0 && g.date - Date.now() < 30 * 60e3);
-  timer = setTimeout(() => { if(document.visibilityState === 'visible') load(Date.now() - lastLoad > 30 * 60e3); else schedule(); }, hot ? 20e3 : soon ? 60e3 : 5 * 60e3);
+  const waitRep = D.games.some(g => g.played && Date.now() - g.date < 6 * 3600e3 && !(S && S.box[g.id]));
+  timer = setTimeout(() => { if(document.visibilityState === 'visible') load(Date.now() - lastLoad > 30 * 60e3); else schedule(); }, hot ? 20e3 : soon || waitRep ? 60e3 : 5 * 60e3);
 }
 document.addEventListener('visibilitychange', () => {
   if(document.visibilityState !== 'visible') return;
@@ -1171,6 +1229,7 @@ document.addEventListener('click', e => {
   if('more' in ds){ showAllScorers = true; render(); return; }
   if('gotoSc' in ds){ e.preventDefault(); tab = 'liga'; seg.liga = 'scorers'; store.set('hb.tab', tab); render(); window.scrollTo({top:0}); return; }
   if(ds.tab){ tab = ds.tab; store.set('hb.tab', tab); render(); window.scrollTo({top:0}); return; }
+  if(t.parentElement && t.parentElement.dataset.seg === 'lu'){ seg.lu = ds.v; if(openGame) gameSheet(openGame, true); return; }
   if(t.parentElement && t.parentElement.dataset.seg){ seg[t.parentElement.dataset.seg] = ds.v; showAllScorers = false; render(); return; }
   if(ds.goto){ tab = ds.goto; store.set('hb.tab', tab); render(); window.scrollTo({top:0}); return; }
   if(ds.game) return gameSheet(ds.game);

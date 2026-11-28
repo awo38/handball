@@ -28,14 +28,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: Spielberichte auslesen
-        run: node scripts/update-stats.mjs
-      - name: Ergebnis speichern
+      - name: Spielberichte auslesen (am Spieltag, bis alle Berichte da sind)
+        timeout-minutes: 330
         run: |
           git config user.name "stats-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/stats.json
-          git diff --cached --quiet || (git commit -m "Statistik aktualisiert" && git push)
+          start=$(date +%s); quick=0
+          while true; do
+            QUICK=$quick node scripts/update-stats.mjs || true
+            git add data/stats.json
+            if ! git diff --cached --quiet; then
+              git commit -qm "Statistik aktualisiert"
+              git pull -q --rebase origin main && git push -q || echo "Push fehlgeschlagen, nächster Versuch beim nächsten Durchlauf"
+            fi
+            [ -f .watch ] || break
+            [ $(( $(date +%s) - start )) -gt 18000 ] && break
+            quick=1; sleep 180
+          done
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

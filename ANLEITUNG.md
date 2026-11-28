@@ -67,6 +67,10 @@ auf ihrem Handy getrennt von deinen.
 - Live-Ergebnisse kommen direkt von handball4all (alle 20 Sekunden während eines Spiels),
   sofern die Halle den Spielstand live meldet.
 - Torschützen und Strafen kommen aus den offiziellen Spielberichten. Die gibt es erst,
-  wenn der Bericht nach dem Spiel freigegeben ist, meist am selben Abend.
+  wenn der Bericht nach dem Spiel freigegeben ist, meist kurz nach Spielende.
+  Am Spieltag läuft der Updater deshalb so lange weiter (alle 3 Minuten), bis die
+  Berichte aller heutigen Spiele da sind.
+- Im Live-Ticker zeigt die App bis dahin die voraussichtliche Aufstellung
+  (Spieler aus den letzten 3 Spielen mit ihren Saisontoren).
 - Falls der Updater mal rot ist (z. B. handball4all nicht erreichbar), läuft er
   beim nächsten Mal einfach wieder. Die App zeigt solange den letzten Stand.
