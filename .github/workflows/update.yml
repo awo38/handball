@@ -28,26 +28,32 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: Spielberichte auslesen (am Spieltag, bis alle Berichte da sind)
-        timeout-minutes: 330
+      - name: Spielberichte auslesen
         run: |
           git config user.name "stats-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          start=$(date +%s); quick=0
-          while true; do
-            QUICK=$quick node scripts/update-stats.mjs || true
-            git add data/stats.json
-            if ! git diff --cached --quiet; then
-              git commit -qm "Statistik aktualisiert"
-              git pull -q --rebase origin main && git push -q || echo "Push fehlgeschlagen, nächster Versuch beim nächsten Durchlauf"
-            fi
-            [ -f .watch ] || break
-            [ $(( $(date +%s) - start )) -gt 18000 ] && break
-            quick=1; sleep 180
-          done
+          node scripts/update-stats.mjs
+          git add data/stats.json
+          git diff --cached --quiet || (git commit -qm "Statistik aktualisiert" && git push -q)
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: .
       - id: deploy
         uses: actions/deploy-pages@v4
+      # Am Spieltag weiterlaufen, bis die Berichte aller heutigen Spiele da sind.
+      # Die App lädt die Statistik direkt aus dem Repository, daher reicht ein Commit.
+      - name: Auf Spielberichte von heute warten
+        if: always()
+        timeout-minutes: 330
+        run: |
+          start=$(date +%s)
+          while [ -f .watch ] && [ $(( $(date +%s) - start )) -lt 18000 ]; do
+            sleep 180
+            QUICK=1 node scripts/update-stats.mjs || true
+            git add data/stats.json
+            if ! git diff --cached --quiet; then
+              git commit -qm "Statistik aktualisiert"
+              git pull -q --rebase origin main && git push -q || echo "Push fehlgeschlagen, nächster Versuch beim nächsten Durchlauf"
+            fi
+          done
