@@ -34,7 +34,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           node scripts/update-stats.mjs
           git add data
-          git diff --cached --quiet || (git commit -qm "Statistik aktualisiert" && git push -q)
+          git diff --cached --quiet || (git commit -qm "Statistik aktualisiert" && git pull -q --rebase origin main && git push -q) || echo "Push fehlgeschlagen, nächster Versuch beim nächsten Durchlauf"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
