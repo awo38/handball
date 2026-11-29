@@ -212,6 +212,7 @@ body.ov .tabbar{display:none}
 .box-n>*{width:34px;text-align:center}
 .lu-key{min-height:30px!important;padding-top:4px!important;padding-bottom:6px!important}.lu-key .box-n{font-size:11px}
 .lu-top{display:flex;gap:8px;margin:0 0 12px;flex-wrap:wrap}.lu-top span{background:var(--card);border-radius:10px;padding:6px 10px;font-size:13px;color:var(--sec)}.lu-top b{color:var(--label);font-size:15px;margin-right:2px}
+.tb td.mv{font-size:11px;color:var(--sec);width:26px;padding-left:0;padding-right:0}.tb td.mv.up{color:var(--green)}.tb td.mv.dn{color:var(--red)}
 .lu-hint{margin-top:10px;font-size:13px;font-weight:600;color:var(--accent)}.box-n b{color:var(--label);font-size:15px}
 .tb.sq td.tn div{gap:4px}
 </style>
@@ -281,6 +282,17 @@ async function getJSON(u){
   const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 12000);
   try{ const r = await fetch(u, {cache:'no-store', signal:ctl.signal}); if(!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }
   finally{ clearTimeout(to); }
+}
+// Ersatzquelle: Kopie der handball4all-Daten, die der Updater auf GitHub ablegt.
+// Greift, wenn handball4all auf diesem Gerät nicht erreichbar ist (z. B. mit iCloud Privat-Relay).
+let h4aFail = 0;
+async function mirrorRaw(c){
+  const k = key(c), urls = [`data/h4a/${k}.json`];
+  const gh = /^([\w-]+)\.github\.io$/.exec(location.host);
+  if(gh) urls.unshift(`https://raw.githubusercontent.com/${gh[1]}/${location.pathname.split('/')[1] || gh[1] + '.github.io'}/main/data/h4a/${k}.json?t=${Math.floor(Date.now() / 60e3)}`);
+  const got = (await Promise.all(urls.map(u => getJSON(u).catch(() => null)))).filter(x => x && x.key === k && Array.isArray(x.games));
+  if(!got.length) throw new Error('keine Kopie');
+  return got.sort((a, b) => (b.fetched || 0) - (a.fetched || 0))[0];
 }
 const compact = g => [String(g.gID), tr(g.gDate), tr(g.gTime), tr(g.gHomeTeam), tr(g.gGuestTeam), tr(g.gHomeGoals), tr(g.gGuestGoals),
   tr(g.gHomeGoals_1), tr(g.gGuestGoals_1), tr(g.gGymnasiumName), tr(g.gGymnasiumTown), tr(g.sGID), tr(g.gComment), tr(g.gNo),
@@ -469,6 +481,7 @@ function viewHome(){
   live.forEach(g => { h += heroCard(g, 'live'); });
   if(next) h += `<h2 class="sec">Nächstes Spiel <small>${rel(next.date)}</small></h2>` + heroCard(next, 'next');
   if(last) h += `<h2 class="sec">Letztes Spiel <small>${rel(last.date)}</small></h2>` + heroCard(last, 'last');
+  h += weekCardHTML();
   if(row){
     const diff = row.gf - row.ga;
     h += `<h2 class="sec">Saison</h2><div class="grid2">
@@ -634,28 +647,53 @@ function initials(n){ const w = n.replace(/[\/\-.]/g, ' ').split(/\s+/).filter(x
 
 function weekKey(d){ const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); const day = (x.getDay() + 6) % 7; x.setDate(x.getDate() - day); return x.getTime(); }
 function viewLiga(){
-  const segs = segHTML('liga', [['week','Spiele'],['scorers','Torschützen'],['pen','Strafen'],['teams','Teams']]);
+  const segs = segHTML('liga', [['week','Spieltag'],['scorers','Torschützen'],['pen','Strafen'],['teams','Teams']]);
   if(seg.liga === 'scorers') return segs + viewScorers();
   if(seg.liga === 'pen') return segs + viewPenalties();
   if(seg.liga === 'teams') return segs + viewTeamStats();
   return segs + viewWeek();
 }
+function curWeek(){
+  const weeks = [...new Set(D.games.map(g => weekKey(g.date)))].sort((a, b) => a - b);
+  const now = new Date(); const cur = weekKey(now);
+  const curHasOpen = D.games.some(g => weekKey(g.date) === cur && (!g.played || sameDay(g.date, now)));
+  const lastPlayed = D.games.filter(g => g.played).map(g => weekKey(g.date)).pop();
+  return curHasOpen ? cur : (lastPlayed != null && lastPlayed >= cur - 6 * 864e5 ? lastPlayed : (weeks.find(w => w >= cur) || weeks[weeks.length - 1]));
+}
+/* Übersicht: die anderen Spiele des aktuellen Spieltags */
+function weekCardHTML(){
+  if(!D.games.length) return '';
+  const wk = curWeek();
+  const gs = D.games.filter(g => weekKey(g.date) === wk && g.h !== D.me && g.g !== D.me).sort((a, b) => a.date - b.date);
+  if(!gs.length) return '';
+  const done = gs.filter(g => g.played).length, lv = gs.filter(liveish).length;
+  const sub = lv ? `${lv} live` : done === gs.length ? 'alle Ergebnisse' : done ? `${done} von ${gs.length} gespielt` : 'anstehend';
+  return `<h2 class="sec">Spieltag <small><a href="#" data-goto-week>Alle</a></small></h2><div class="card list">${gs.map(g => gameRow(g, null, {both:true})).join('')}</div><div class="foot" style="padding:6px 4px 0">Die anderen Spiele dieser Woche · ${sub}</div>`;
+}
 function viewWeek(){
   const weeks = [...new Set(D.games.map(g => weekKey(g.date)))].sort((a, b) => a - b);
   if(!weeks.length) return '<div class="card empty">Keine Spiele</div>';
-  if(ligaWeek == null || !weeks.includes(ligaWeek)){
-    const now = new Date(); const cur = weekKey(now);
-    // aktuelle Woche, wenn dort noch Spiele anstehen oder laufen, sonst die letzte mit Ergebnissen
-    const curHasOpen = D.games.some(g => weekKey(g.date) === cur && (!g.played || sameDay(g.date, now)));
-    const lastPlayed = D.games.filter(g => g.played).map(g => weekKey(g.date)).pop();
-    ligaWeek = curHasOpen ? cur : (lastPlayed != null && lastPlayed >= cur - 6 * 864e5 ? lastPlayed : (weeks.find(w => w >= cur) || weeks[weeks.length - 1]));
-  }
+  if(ligaWeek == null || !weeks.includes(ligaWeek)) ligaWeek = curWeek();
   const i = weeks.indexOf(ligaWeek), ws = new Date(ligaWeek), we = new Date(ligaWeek + 6 * 864e5);
   const gs = D.games.filter(g => weekKey(g.date) === ligaWeek);
   let h = `<div class="wk"><button class="icon-btn" data-wk="-1" ${i <= 0 ? 'disabled' : ''} aria-label="Vorherige Woche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
     <div style="text-align:center"><b>${ws.getDate()}.${ws.getMonth() + 1}. – ${we.getDate()}.${we.getMonth() + 1}.${String(we.getFullYear()).slice(2)}</b><div class="status" style="justify-content:center">Woche ${i + 1} von ${weeks.length}</div></div>
     <button class="icon-btn" data-wk="1" ${i >= weeks.length - 1 ? 'disabled' : ''} aria-label="Nächste Woche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></button></div>`;
-  h += `<div class="card list fade">${gs.map(g => gameRow(g, null, {both:true})).join('')}</div>`;
+  const days = [];
+  [...gs].sort((a, b) => a.date - b.date).forEach(g => { const d = days.find(x => sameDay(x.d, g.date)); d ? d.gs.push(g) : days.push({d:g.date, gs:[g]}); });
+  const live = gs.filter(liveish).length, done = gs.filter(g => g.played).length;
+  h += `<div class="foot" style="text-align:center;padding:0 4px 6px">${gs.length} Spiele · ${live ? `<b style="color:var(--red)">${live} live</b> · ` : ''}${done} gespielt</div>`;
+  days.forEach(d => { h += `<h2 class="sec" style="font-size:17px;margin-top:12px">${d.d.toLocaleDateString('de-DE', {weekday:'long', day:'numeric', month:'long'})}</h2><div class="card list fade">${d.gs.map(g => gameRow(g, null, {both:true})).join('')}</div>`; });
+  // Tabelle nach diesem Spieltag mit Auf-/Abstieg gegenüber vorher
+  if(done){
+    const end = new Date(ligaWeek + 7 * 864e5 - 1), before = new Date(ligaWeek - 1);
+    const after = computeTable('all', end), prev = Object.fromEntries(computeTable('all', before).map(r => [r.id, r.pos]));
+    const anyPrev = D.games.some(g => g.played && g.date <= before);
+    h += `<h2 class="sec">Tabelle nach dem Spieltag</h2><div class="card"><table class="tb"><thead><tr><th>#</th><th></th><th class="tn">Mannschaft</th><th>Sp</th><th>Diff</th><th>Pkt</th></tr></thead><tbody>${
+      after.map(r => { const mv = anyPrev && prev[r.id] ? prev[r.id] - r.pos : 0; const d = r.gf - r.ga;
+        return `<tr class="${r.id === D.me ? 'me' : ''} tap" data-team="${r.id}"><td class="mute">${r.pos}</td><td class="mv ${mv > 0 ? 'up' : mv < 0 ? 'dn' : ''}">${mv > 0 ? '▲' + mv : mv < 0 ? '▼' + -mv : '–'}</td><td class="tn"><div>${crest(r.id, r.name, 'sm')}<span>${esc(r.name)}</span></div></td><td>${r.p}</td><td>${d > 0 ? '+' : ''}${d}</td><td>${r.pts}</td></tr>`; }).join('')
+    }</tbody></table></div><div class="foot">Aus den Ergebnissen berechnet. Die offizielle Tabelle findest du unter Tabelle.</div>`;
+  }
   const played = D.games.filter(g => g.played && !g.forfeit);
   const tot = played.reduce((a, g) => a + g.hg + g.gg, 0);
   const homeW = played.filter(g => g.hg > g.gg).length;
@@ -681,8 +719,8 @@ function updateStatus(){
   const el = $('#status'); if(!D){ return; }
   const live = D.games.some(liveish);
   const t = new Date(D.fetched).toLocaleTimeString('de-DE', {hour:'2-digit', minute:'2-digit'});
-  const txt = source === 'live' ? (live ? `Live · ${t}` : `Aktualisiert ${t}`) : source === 'cache' ? 'Offline' : 'Vorschau';
-  el.innerHTML = `<span class="dot ${source === 'live' ? '' : 'off'}" style="${live && source === 'live' ? 'background:var(--red);animation:pulse 1.4s infinite' : ''}"></span><span>${txt}</span>`;
+  const txt = source === 'live' ? (live ? `Live · ${t}` : `Aktualisiert ${t}`) : source === 'mirror' ? (live ? `Live · Stand ${t}` : `Stand ${t}`) : source === 'cache' ? 'Offline' : 'Vorschau';
+  el.innerHTML = `<span class="dot ${source === 'live' || source === 'mirror' ? '' : 'off'}" style="${live && (source === 'live' || source === 'mirror') ? 'background:var(--red);animation:pulse 1.4s infinite' : ''}"></span><span>${txt}</span>`;
 }
 
 /* ---------- Spielberichte / Statistik ---------- */
@@ -1136,7 +1174,8 @@ async function loadOverview(force = false){
   let ok = 0;
   await Promise.all(cfg.map(async c => {
     const k = ovKey(c);
-    try{ OV[k] = await fetchTeamLite(c, force ? null : OV[k]); ok++; }catch(e){}
+    try{ OV[k] = await fetchTeamLite(c, force ? null : OV[k]); ok++; }
+    catch(e){ try{ const m = await mirrorRaw(c); OV[k] = {...m, full:0}; ok++; }catch(_){} }
   }));
   ovLoading = false;
   ovSource = ok ? 'live' : 'cache'; ovLoaded = Date.now();
@@ -1173,8 +1212,12 @@ async function load(full = true){
   if(loading) return; loading = true;
   const c = cfg[active], k = key(c);
   try{
-    const raw = (full || !RAW || RAW.key !== k) ? await fetchFull(c) : await fetchLight(c, RAW);
-    RAW = raw; source = 'live'; lastLoad = Date.now();
+    let raw;
+    // war handball4all eben nicht erreichbar, erst mal direkt die Kopie nehmen (spart Wartezeit)
+    const skip = Date.now() - h4aFail < 3 * 60e3;
+    try{ if(skip) throw 0; raw = (full || !RAW || RAW.key !== k) ? await fetchFull(c) : await fetchLight(c, RAW); source = 'live'; h4aFail = 0; }
+    catch(e){ if(!skip) h4aFail = Date.now(); raw = await mirrorRaw(c); source = 'mirror'; }
+    RAW = raw; lastLoad = Date.now();
     store.set('hb.cache.' + k, raw);
   }catch(e){
     if(!RAW || RAW.key !== k){
@@ -1214,7 +1257,7 @@ document.addEventListener('visibilitychange', () => {
 
 /* ---------- events ---------- */
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-share],[data-player],[data-sc],[data-scmine],[data-more],[data-goto-sc],[data-tab],[data-seg] button,[data-game],[data-team],[data-goto],[data-wk],[data-close],[data-switch],[data-color],[data-refresh],[data-remove],[data-pick],[data-follow],[data-open],#addGo,#teamBtn,#teamBtn2,#backBtn');
+  const t = e.target.closest('[data-share],[data-player],[data-sc],[data-scmine],[data-more],[data-goto-sc],[data-goto-week],[data-tab],[data-seg] button,[data-game],[data-team],[data-goto],[data-wk],[data-close],[data-switch],[data-color],[data-refresh],[data-remove],[data-pick],[data-follow],[data-open],#addGo,#teamBtn,#teamBtn2,#backBtn');
   if(!t) return;
   if(t.matches('a[data-goto]')) e.preventDefault();
   if(t.id === 'teamBtn' || t.id === 'teamBtn2') return teamsSheet();
@@ -1227,6 +1270,7 @@ document.addEventListener('click', e => {
   if(ds.sc){ seg.sc = ds.sc; showAllScorers = false; render(); return; }
   if('scmine' in ds){ seg.scMine = !seg.scMine; render(); return; }
   if('more' in ds){ showAllScorers = true; render(); return; }
+  if('gotoWeek' in ds){ e.preventDefault(); tab = 'liga'; seg.liga = 'week'; ligaWeek = null; store.set('hb.tab', tab); render(); window.scrollTo({top:0}); return; }
   if('gotoSc' in ds){ e.preventDefault(); tab = 'liga'; seg.liga = 'scorers'; store.set('hb.tab', tab); render(); window.scrollTo({top:0}); return; }
   if(ds.tab){ tab = ds.tab; store.set('hb.tab', tab); render(); window.scrollTo({top:0}); return; }
   if(t.parentElement && t.parentElement.dataset.seg === 'lu'){ seg.lu = ds.v; if(openGame) gameSheet(openGame, true); return; }

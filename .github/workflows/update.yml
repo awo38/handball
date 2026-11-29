@@ -33,7 +33,7 @@ jobs:
           git config user.name "stats-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           node scripts/update-stats.mjs
-          git add data/stats.json
+          git add data
           git diff --cached --quiet || (git commit -qm "Statistik aktualisiert" && git push -q)
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
@@ -51,7 +51,7 @@ jobs:
           while [ -f .watch ] && [ $(( $(date +%s) - start )) -lt 18000 ]; do
             sleep 180
             QUICK=1 node scripts/update-stats.mjs || true
-            git add data/stats.json
+            git add data
             if ! git diff --cached --quiet; then
               git commit -qm "Statistik aktualisiert"
               git pull -q --rebase origin main && git push -q || echo "Push fehlgeschlagen, nächster Versuch beim nächsten Durchlauf"
