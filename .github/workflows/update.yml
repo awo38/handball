@@ -44,7 +44,7 @@ jobs:
       # Am Spieltag weiterlaufen, bis die Berichte aller heutigen Spiele da sind.
       # Die App lädt die Statistik direkt aus dem Repository, daher reicht ein Commit.
       - name: Auf Spielberichte von heute warten
-        if: always()
+        if: ${{ !cancelled() }}
         timeout-minutes: 330
         run: |
           start=$(date +%s)
